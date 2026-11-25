@@ -1,3 +1,4 @@
+use crate::app_update::CoordinatorUpdates;
 use crate::{AppAuth, RuntimeConfig, RuntimeError, RuntimeResult, DEVICE_SEED_LAIR_TAG};
 use crate::{AuthorizedAppClientsManager, ClientId};
 use holochain::conductor::api::IssueAppAuthenticationTokenPayload;
@@ -9,6 +10,7 @@ use holochain::{
     },
     prelude::{AgentPubKey, InstallAppPayload, InstalledAppId, ZomeCallParams},
 };
+use holochain_types::prelude::AppBundleSource;
 use holochain_types::websocket::AllowedOrigins;
 use lair_keystore_api::types::SharedLockedArray;
 use log::{debug, error};
@@ -21,9 +23,10 @@ pub type AppAuths = Arc<RwLock<HashMap<InstalledAppId, AppAuth>>>;
 /// Slim wrapper around holochain Conductor with calls wrapping AdminInterfaceApi requests
 #[derive(Clone)]
 pub struct Runtime {
-    conductor: ConductorHandle,
+    pub(crate) conductor: ConductorHandle,
     app_auths: AppAuths,
     authorized_app_clients: Arc<AuthorizedAppClientsManager>,
+    pub(crate) coordinator_updates: Arc<CoordinatorUpdates>,
 }
 
 impl Runtime {
@@ -64,6 +67,7 @@ impl Runtime {
             authorized_app_clients: Arc::new(AuthorizedAppClientsManager::new(
                 runtime_config.data_root_path,
             )?),
+            coordinator_updates: Arc::new(CoordinatorUpdates::default()),
         })
     }
 
@@ -249,6 +253,8 @@ impl Runtime {
     /// Full process to setup an app
     ///
     /// Check if app is installed, if not install it, then optionally enable it.
+    /// If it is installed, update its coordinator zomes to those in the payload's bundle,
+    /// if its integrity zomes are unchanged (see [`Runtime::update_app_coordinators`]).
     /// Then ensure there is an app websocket and authentication for it.
     ///
     /// If an app is already installed, it will not be enabled. It is only enabled after a successful install.
@@ -272,6 +278,21 @@ impl Runtime {
                 "App {} is already installed, skipping install and enable",
                 installed_app_id.clone()
             );
+
+            // A failed update must not stop the app from connecting, it keeps running its current code
+            match payload.source {
+                AppBundleSource::Bytes(happ_bytes) => {
+                    if let Err(e) = self
+                        .update_app_coordinators(installed_app_id.clone(), &happ_bytes)
+                        .await
+                    {
+                        error!("Failed to update the coordinator zomes of app {installed_app_id}: {e}");
+                    }
+                }
+                AppBundleSource::Path(_) => debug!(
+                    "App {installed_app_id} was set up from a path, its coordinator zomes are not compared"
+                ),
+            }
         } else {
             let _ = self.install_app(payload).await?;
             if enable_after_install {
