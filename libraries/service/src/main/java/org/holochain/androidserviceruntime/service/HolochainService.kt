@@ -402,7 +402,11 @@ class HolochainService : Service() {
             }
 
             serviceScope.launch(Dispatchers.IO) {
-                callback.setupApp(AppAuthFfiParcel(runtime!!.setupApp(payload.inner, enableAfterInstall)))
+                try {
+                    callback.setupApp(AppAuthFfiParcel(runtime!!.setupApp(payload.inner, enableAfterInstall)))
+                } catch (e: Exception) {
+                    callback.onFailure(e.toString())
+                }
             }
         }
 
@@ -418,7 +422,11 @@ class HolochainService : Service() {
             }
 
             serviceScope.launch(Dispatchers.IO) {
-                callback.installApp(AppInfoFfiParcel(runtime!!.installApp(request.inner)))
+                try {
+                    callback.installApp(AppInfoFfiParcel(runtime!!.installApp(request.inner)))
+                } catch (e: Exception) {
+                    callback.onFailure(e.toString())
+                }
             }
         }
 
@@ -434,8 +442,12 @@ class HolochainService : Service() {
             }
 
             serviceScope.launch(Dispatchers.IO) {
-                runtime!!.uninstallApp(installedAppId)
-                callback.uninstallApp()
+                try {
+                    runtime!!.uninstallApp(installedAppId)
+                    callback.uninstallApp()
+                } catch (e: Exception) {
+                    callback.onFailure(e.toString())
+                }
             }
         }
 
@@ -451,7 +463,11 @@ class HolochainService : Service() {
             }
 
             serviceScope.launch(Dispatchers.IO) {
-                callback.enableApp(AppInfoFfiParcel(runtime!!.enableApp(installedAppId)))
+                try {
+                    callback.enableApp(AppInfoFfiParcel(runtime!!.enableApp(installedAppId)))
+                } catch (e: Exception) {
+                    callback.onFailure(e.toString())
+                }
             }
         }
 
@@ -467,8 +483,12 @@ class HolochainService : Service() {
             }
 
             serviceScope.launch(Dispatchers.IO) {
-                runtime!!.disableApp(installedAppId)
-                callback.disableApp()
+                try {
+                    runtime!!.disableApp(installedAppId)
+                    callback.disableApp()
+                } catch (e: Exception) {
+                    callback.onFailure(e.toString())
+                }
             }
         }
 
@@ -481,7 +501,11 @@ class HolochainService : Service() {
             }
 
             serviceScope.launch(Dispatchers.IO) {
-                callback.listApps(runtime!!.listApps().map { AppInfoFfiParcel(it) })
+                try {
+                    callback.listApps(runtime!!.listApps().map { AppInfoFfiParcel(it) })
+                } catch (e: Exception) {
+                    callback.onFailure(e.toString())
+                }
             }
         }
 
@@ -497,7 +521,11 @@ class HolochainService : Service() {
             }
 
             serviceScope.launch(Dispatchers.IO) {
-                callback.isAppInstalled(runtime!!.isAppInstalled(installedAppId))
+                try {
+                    callback.isAppInstalled(runtime!!.isAppInstalled(installedAppId))
+                } catch (e: Exception) {
+                    callback.onFailure(e.toString())
+                }
             }
         }
 
@@ -513,7 +541,11 @@ class HolochainService : Service() {
             }
 
             serviceScope.launch(Dispatchers.IO) {
-                callback.ensureAppWebsocket(AppAuthFfiParcel(runtime?.ensureAppWebsocket(installedAppId)!!))
+                try {
+                    callback.ensureAppWebsocket(AppAuthFfiParcel(runtime?.ensureAppWebsocket(installedAppId)!!))
+                } catch (e: Exception) {
+                    callback.onFailure(e.toString())
+                }
             }
         }
 
@@ -529,7 +561,11 @@ class HolochainService : Service() {
             }
 
             serviceScope.launch(Dispatchers.IO) {
-                callback.signZomeCall(ZomeCallParamsSignedFfiParcel(runtime!!.signZomeCall(req.inner)))
+                try {
+                    callback.signZomeCall(ZomeCallParamsSignedFfiParcel(runtime!!.signZomeCall(req.inner)))
+                } catch (e: Exception) {
+                    callback.onFailure(e.toString())
+                }
             }
         }
 
@@ -630,7 +666,11 @@ class HolochainService : Service() {
             }
 
             serviceScope.launch(Dispatchers.IO) {
-                callback.setupApp(AppAuthFfiParcel(runtime!!.setupApp(payload.inner, enableAfterInstall)))
+                try {
+                    callback.setupApp(AppAuthFfiParcel(runtime!!.setupApp(payload.inner, enableAfterInstall)))
+                } catch (e: Exception) {
+                    callback.onFailure(e.toString())
+                }
             }
         }
 
@@ -643,7 +683,11 @@ class HolochainService : Service() {
             }
 
             serviceScope.launch(Dispatchers.IO) {
-                callback.enableApp(AppInfoFfiParcel(runtime!!.enableApp(installedAppId)))
+                try {
+                    callback.enableApp(AppInfoFfiParcel(runtime!!.enableApp(installedAppId)))
+                } catch (e: Exception) {
+                    callback.onFailure(e.toString())
+                }
             }
         }
 
@@ -656,7 +700,11 @@ class HolochainService : Service() {
             }
 
             serviceScope.launch(Dispatchers.IO) {
-                callback.ensureAppWebsocket(AppAuthFfiParcel(runtime?.ensureAppWebsocket(installedAppId)!!))
+                try {
+                    callback.ensureAppWebsocket(AppAuthFfiParcel(runtime?.ensureAppWebsocket(installedAppId)!!))
+                } catch (e: Exception) {
+                    callback.onFailure(e.toString())
+                }
             }
         }
 

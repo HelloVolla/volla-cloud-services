@@ -115,6 +115,8 @@ impl RuntimeFfi {
     /// Full process to setup an app
     ///
     /// Check if app is installed, if not install it, then optionally enable it.
+    /// If it is installed, update its coordinator zomes to those in the payload's bundle,
+    /// if its integrity zomes are unchanged. A failed update is logged and does not stop the setup.
     /// Then ensure there is an app websocket and authentication for it.
     ///
     /// If an app is already installed, it will not be enabled. It is only enabled after a successful install.
