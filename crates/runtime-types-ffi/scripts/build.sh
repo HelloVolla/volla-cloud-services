@@ -1,4 +1,6 @@
-#/usr/bin/env bash
+#!/usr/bin/env bash
+
+set -e
 
 cargo build -p holochain-conductor-runtime-types-ffi --release
 

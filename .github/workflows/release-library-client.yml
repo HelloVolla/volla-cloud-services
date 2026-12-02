@@ -12,7 +12,9 @@ jobs:
     environment: Maven Central Release
     runs-on: [self-hosted, yolo]
     container:
-      image: ubuntu:22.04
+      image: ubuntu:24.04
+    env:
+      CARGO_HOME: /tmp/cargo-home
     strategy:
       fail-fast: false
     steps:
