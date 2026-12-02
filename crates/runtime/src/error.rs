@@ -1,6 +1,6 @@
 use holochain::{
     conductor::{api::AdminResponse, error::ConductorError, interface::error::InterfaceError},
-    prelude::{AppBundleError, CellId},
+    prelude::{AppBundleError, CellId, DnaError},
 };
 use lair_keystore_api::dependencies::one_err::OneErr;
 use thiserror::Error;
@@ -36,6 +36,12 @@ pub enum RuntimeError {
 
     #[error("App Bundle Error")]
     AppBundle(#[from] AppBundleError),
+
+    #[error(transparent)]
+    Dna(#[from] DnaError),
+
+    #[error("App {0} is not installed")]
+    AppNotInstalled(String),
 
     #[error("InstalledAppId must be specified when installing an app")]
     InstalledAppIdNotSpecified,

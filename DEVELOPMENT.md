@@ -7,6 +7,12 @@ To bump the holochain version you will need to do these things:
 4. if there have been major changes you many need to create new fixtures for the tests in `crates/runtime/fixtures` and `crates/runtime-ffi/fixtures` by using the scaffolding tool from the current version of Holochain to build the `forum.happ` file (which you do by running `hc-scaffold example` and the following the instructions to initialize the generated repo and finally running `npm run package`)
 5. Finally you to actually do a release you publish all the components listed in the following order:
 
+Releases are published to Volla's Nexus, not to crates.io or Maven Central:
+- the kotlin client and service libraries go to the Maven repository https://nexus.volla.tech/repository/maven-releases/
+- the crates go to the Cargo registry `cargo-hosted` (https://nexus.volla.tech/repository/cargo-hosted/), configured in `.cargo/config.toml`
+
+The release CI uses the GitHub secrets `NEXUS_USERNAME` and `NEXUS_PASSWORD` for the libraries, and `NEXUS_CARGO_TOKEN` for the crates.
+
 ## Publish runtime-types-ffi crate release
 
 1. Bump crate version in `crates/runtime-types-ffi/Cargo.toml`
@@ -74,4 +80,4 @@ To bump the holochain version you will need to do these things:
 
 Note that the CI jobs `build-tauri-plugins` do *not* publish the kotlin client and service libraries to the local Maven repository.
 
-If your PR makes changes to the client or service library, it will need to be published to Maven Central, before the CI jobs `build-tauri-plugins` will pass.
+If your PR makes changes to the client or service library, it will need to be published to Volla's Nexus, before the CI jobs `build-tauri-plugins` will pass.

@@ -1,6 +1,6 @@
 {
   "productName": "Example Client App",
-  "version": "0.7.6",
+  "version": "0.7.7",
   "identifier": "org.holochain.androidserviceruntime.example-client-app",
   "build": {
     "beforeBuildCommand": "pnpm run --dir ui build",

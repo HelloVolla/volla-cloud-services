@@ -10,6 +10,9 @@
 mod runtime;
 pub use runtime::*;
 
+mod app_update;
+pub use app_update::*;
+
 mod error;
 pub use error::*;
 

@@ -17,3 +17,6 @@ key.properties
 
 /.tauri
 /tauri.settings.gradle
+android.keystore
+keystore.properties
+*.jks

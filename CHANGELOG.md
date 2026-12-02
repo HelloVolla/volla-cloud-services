@@ -1,6 +1,9 @@
-# Unreleased
-
-- The 'Open Settings' button will first attempt to open the android-service-runtime app via the system settings (i.e. for 'system' builds). If that fails it will fallback to opening the app via the launcher (i.e. for 'user' builds).
+# 0.3.4
+- update the coordinator zomes of an installed app in place when its client app ships a changed happ, only if the integrity zomes (and so every DNA hash) are unchanged; otherwise the installed app is left untouched
+- fix: an error in a service call no longer crashes the whole service, it is reported to the calling app instead
+- add German translations
+- self-contained nix dev shell, Rust 1.88
+- example client app builds again with holochain 0.6.1-rc.7 (example app 0.7.7)
 
 # 0.3.3
 - fix toggle issue in my apps tab
@@ -35,6 +38,10 @@
 - The runtime network configuration must now be specified when initializing `tauri-plugin-holochain-service`. Previously, it was hard-coded.
 - Upgrade to holochain 0.5
 - Revert back to using p2p-shipyard nix flake
+
+# 0.1.4
+
+- The 'Open Settings' button will first attempt to open the android-service-runtime app via the system settings (i.e. for 'system' builds). If that fails it will fallback to opening the app via the launcher (i.e. for 'user' builds).
 
 # 0.1.0
 - Replace 3rd party `holochain_runtime` with `holochain-conductor-runtime`, modify FFI-bindings wrapper crate to use it. The runtime now makes calls via the `ConductorHandle` directly, without going through an `AdminWebsocket` to prevent unauthenticated access.
