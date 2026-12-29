@@ -17,7 +17,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.holochain.androidserviceruntime.client.AdminBinderUnauthorizedException
 import org.holochain.androidserviceruntime.client.AdminBinderUnauthorizedExceptionParcel
 import org.holochain.androidserviceruntime.client.AppAuthFfiParcel
@@ -41,10 +42,15 @@ class HolochainService : Service() {
     // / The uniffi-generated holochain runtime bindings
     private val logTag = "HolochainService"
     private var autostartConfigManager: AutostartConfigManagerFfi? = null
-    private var runtime: RuntimeFfi? = null
+
+    @Volatile private var runtime: RuntimeFfi? = null
 
     // Set while the conductor is starting, so concurrent start requests cannot start a second one
     private val conductorStarting = AtomicBoolean(false)
+
+    // Held while the conductor starts or stops, so a stop waits for a start in progress
+    // and a start waits for a stop in progress
+    private val conductorLock = Mutex()
 
     // Set while a start request sent for a bound app is pending, so it is only sent once
     private val autostartRequested = AtomicBoolean(false)
@@ -200,17 +206,35 @@ class HolochainService : Service() {
 
     /**
      * Stops the foreground service and shuts down the Holochain conductor.
+     *
+     * Returns at once: stopping the conductor takes a while, and the caller may be the UI thread.
      */
     fun stopForeground() {
         Log.d(logTag, "stopForeground")
 
-        // Shutdown conductor
-        runBlocking { runtime?.stop() }
-        runtime = null
+        serviceScope.launch(Dispatchers.IO) {
+            // Shutdown conductor
+            conductorLock.withLock {
+                val stopping = runtime
+                runtime = null
+                try {
+                    stopping?.stop()
+                } catch (e: Exception) {
+                    Log.e(logTag, "Failed to stop Holochain", e)
+                }
+            }
 
-        // Stop service
-        super.stopForeground(true)
-        stopSelf()
+            // Started again while stopping: keep running
+            val config = getAutostartConfigManager().getEnabledConfig()
+            if (config != null) {
+                startForeground(config)
+                return@launch
+            }
+
+            // Stop service
+            super.stopForeground(true)
+            stopSelf()
+        }
     }
 
     /**
@@ -238,11 +262,13 @@ class HolochainService : Service() {
         // Start holochain conductor
         serviceScope.launch(Dispatchers.IO) {
             try {
-                runtime =
-                    RuntimeFfi.start(
-                        passphrase,
-                        RuntimeConfigFfi(getFilesDir().toString(), config),
-                    )
+                conductorLock.withLock {
+                    runtime =
+                        RuntimeFfi.start(
+                            passphrase,
+                            RuntimeConfigFfi(getFilesDir().toString(), config),
+                        )
+                }
                 Log.d(logTag, "Holochain started successfully")
             } catch (e: Exception) {
                 Log.e(logTag, "Failed to start Holochain", e)
