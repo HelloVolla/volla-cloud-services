@@ -8931,7 +8931,7 @@ dependencies = [
 
 [[package]]
 name = "tauri-plugin-holochain-service"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "holochain-conductor-runtime-types-ffi",
  "serde",
@@ -8942,7 +8942,7 @@ dependencies = [
 
 [[package]]
 name = "tauri-plugin-holochain-service-client"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "bytes",
  "holochain-conductor-runtime-types-ffi",
