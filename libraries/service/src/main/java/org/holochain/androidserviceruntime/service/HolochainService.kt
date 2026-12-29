@@ -449,6 +449,8 @@ class HolochainService : Service() {
                         ),
                 ).setSmallIcon(R.drawable.holochain_logo)
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
+                // Apps retry while waiting for approval, which shows the same notification again
+                .setOnlyAlertOnce(true)
                 .setAutoCancel(true)
                 .addAction(R.drawable.ic_baseline_check, "Approve", approvePendingIntent)
                 .addAction(R.drawable.ic_outline_cancel, "Deny", denyPendingIntent)
