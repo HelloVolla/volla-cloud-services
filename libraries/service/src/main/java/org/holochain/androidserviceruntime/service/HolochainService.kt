@@ -8,6 +8,7 @@ import android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
 import android.os.Binder
 import android.os.Build
 import android.os.IBinder
+import android.os.Process
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
@@ -439,8 +440,6 @@ class HolochainService : Service() {
 
     private inner class AdminBinder : IHolochainServiceAdmin.Stub() {
         private val logTag = "IHolochainServiceAdmin"
-        private var authorized = false
-        private var clientPackageName: String? = null
 
         // Stop the conductor
         //
@@ -670,34 +669,9 @@ class HolochainService : Service() {
             }
         }
 
-        // We cannot call Binder.getCallingUid() within the onBind callback,
-        // so instead we check the authorization within each IPC call
-        private fun loadClientPackageName() {
-            if (this.clientPackageName != null) {
-                return
-            }
-
-            val clientUid = Binder.getCallingUid()
-            this.clientPackageName =
-                packageManager.getNameForUid(clientUid)
-                    ?: throw AppBinderUnauthorizedException(
-                        "Unable to get name of package binding to AdminBinder uid=$clientUid",
-                    )
-        }
-
-        private fun loadAuthorized() {
-            if (this.authorized) {
-                return
-            }
-
-            this.authorized = clientPackageName == HolochainService@ packageName
-        }
-
-        private fun isAuthorized(): Boolean {
-            this.loadClientPackageName()
-            this.loadAuthorized()
-            return this.authorized
-        }
+        // One AdminBinder serves every app that binds, so the caller is checked on every call
+        // instead of remembering the first one: only this app itself may use the admin API
+        private fun isAuthorized(): Boolean = Binder.getCallingUid() == Process.myUid()
 
         private fun callbackUnauthorized(callback: IHolochainServiceCallback) {
             Log.d(logTag, "AdminBinder expectAuthorized")
@@ -718,8 +692,6 @@ class HolochainService : Service() {
         private val installedAppId: String,
     ) : IHolochainServiceApp.Stub() {
         private val logTag = "IHolochainServiceApp installedAppId=$installedAppId"
-        private var authorized = false
-        private var clientPackageName: String? = null
 
         // Is the conductor started and ready to receive calls
         // No authorization needed
@@ -833,41 +805,35 @@ class HolochainService : Service() {
             }
         }
 
-        // We cannot call Binder.getCallingUid() within the onBind callback,
-        // so instead we check the authorization within each IPC call
-        private fun loadClientPackageName() {
-            if (this.clientPackageName != null) {
-                return
-            }
-
+        // One AppBinder serves every app that binds with this app id, so the calling package is
+        // looked up on every call instead of remembering the first one.
+        // We cannot call Binder.getCallingUid() within the onBind callback.
+        private fun callingPackageName(): String {
             val clientUid = Binder.getCallingUid()
-            this.clientPackageName =
-                packageManager.getNameForUid(clientUid)
-                    ?: throw AppBinderUnauthorizedException(
-                        "Unable to get name of package binding to AdminBinder uid=$clientUid",
-                    )
+            return packageManager.getNameForUid(clientUid)
+                ?: throw AppBinderUnauthorizedException(
+                    "Unable to get name of package binding to AppBinder uid=$clientUid",
+                )
         }
 
-        private fun loadAuthorized() {
-            if (this.authorized) {
-                return
-            }
-            this.authorized = runtime!!.isAppClientAuthorized(this.clientPackageName!!, this.installedAppId)
-        }
-
-        private fun isAuthorized(): Boolean {
-            this.loadClientPackageName()
-            this.loadAuthorized()
-            return this.authorized
-        }
+        private fun isAuthorized(): Boolean = runtime?.isAppClientAuthorized(callingPackageName(), installedAppId) ?: false
 
         private fun requestUserAuthorization(callback: IHolochainServiceCallback) {
-            if (this.isAuthorized()) {
+            // Without a running conductor the approval cannot be checked: report that instead of
+            // asking the user to approve an app that may already be approved
+            val conductor = runtime
+            if (conductor == null) {
+                callback.onFailure("Holochain is not running")
+                return
+            }
+
+            val clientPackageName = callingPackageName()
+            if (conductor.isAppClientAuthorized(clientPackageName, installedAppId)) {
                 return
             }
 
             // Show notification asking user to authorize this app client
-            HolochainService@ showAppAuthorizationNotification(this.clientPackageName!!, this.installedAppId)
+            HolochainService@ showAppAuthorizationNotification(clientPackageName, this.installedAppId)
 
             callback.appBinderUnauthorizedException(
                 AppBinderUnauthorizedExceptionParcel(
