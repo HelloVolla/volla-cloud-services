@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
 import android.os.IBinder
+import android.os.RemoteException
 import android.util.Log
 import kotlinx.coroutines.delay
 
@@ -39,6 +40,9 @@ class HolochainServiceAppClient(
     /**
      * Connects to the Holochain service using the App API for a specific app.
      *
+     * Creates the service if it is not running. The service then starts the conductor itself if
+     * its autostart is enabled.
+     *
      * @param installedAppId The ID of the app to connect to
      */
     fun connect(installedAppId: String) {
@@ -52,7 +56,7 @@ class HolochainServiceAppClient(
         intent.putExtra("api", "app")
         intent.putExtra("installedAppId", installedAppId)
         intent.setComponent(this.serviceComponentName)
-        this.context.bindService(intent, this.mConnection, Context.BIND_ABOVE_CLIENT)
+        this.context.bindService(intent, this.mConnection, Context.BIND_AUTO_CREATE or Context.BIND_ABOVE_CLIENT)
     }
 
     /**
@@ -99,7 +103,7 @@ class HolochainServiceAppClient(
      * @param installAppPayload The payload containing app installation data
      * @param enableAfterInstall Whether to enable the app after installation
      * @return AppAuthFfi object containing authentication and connection information
-     * @throws HolochainServiceNotConnectedException if not connected to the service
+     * @throws HolochainServiceNotConnectedException if not connected to the service, or its conductor is not running
      */
     suspend fun connectSetupApp(
         installAppPayload: InstallAppPayloadFfi,
@@ -111,7 +115,9 @@ class HolochainServiceAppClient(
             throw HolochainServiceNotConnectedException()
         }
 
-        this.waitForServiceReady()
+        if (!this.waitForServiceReady()) {
+            throw HolochainServiceNotConnectedException()
+        }
         return this.setupApp(installAppPayload, enableAfterInstall)
     }
 
@@ -177,19 +183,26 @@ class HolochainServiceAppClient(
     /**
      * Checks if the Holochain runtime is ready to receive calls.
      *
-     * @return true if connected and runtime is ready, false otherwise
+     * @return true if connected and runtime is ready, false otherwise, including when the service just died
      */
-    fun isReady(): Boolean = this.mService?.isReady() ?: false
+    fun isReady(): Boolean =
+        try {
+            this.mService?.isReady() ?: false
+        } catch (e: RemoteException) {
+            false
+        }
 
     /**
      * Polls until connected to the service, or the timeout has elapsed.
      *
-     * @param timeoutMs Maximum time to wait for connection in milliseconds (default: 100ms)
-     * @param intervalMs Time between connection checks in milliseconds (default: 5ms)
+     * Creating the service when it is not running takes longer than connecting to a running one.
+     *
+     * @param timeoutMs Maximum time to wait for connection in milliseconds (default: 5000ms)
+     * @param intervalMs Time between connection checks in milliseconds (default: 50ms)
      */
     private suspend fun waitForConnectReady(
-        timeoutMs: Long = 100L,
-        intervalMs: Long = 5L,
+        timeoutMs: Long = 5000L,
+        intervalMs: Long = 50L,
     ): Boolean {
         var elapsedMs = 0L
         while (elapsedMs <= timeoutMs) {

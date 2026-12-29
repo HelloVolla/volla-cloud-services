@@ -77,6 +77,11 @@ abstract class Notice(
 
         try {
             activity.runOnUiThread {
+                // Already showing: a second overlay would stay behind after hide()
+                if (blurView != null) {
+                    return@runOnUiThread
+                }
+
                 // Create Blur Background View
                 blurView = FrameLayout(activity)
                 blurView!!.layoutParams =

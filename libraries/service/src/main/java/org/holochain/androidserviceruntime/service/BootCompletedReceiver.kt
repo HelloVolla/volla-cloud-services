@@ -15,9 +15,8 @@ class BootCompletedReceiver : BroadcastReceiver() {
     /**
      * Called when the device has completed booting.
      *
-     * This method checks for the ACTION_BOOT_COMPLETED intent and starts the HolochainService
-     * with the ACTION_BOOT_COMPLETED action. The service will then decide whether to start
-     * Holochain based on the user's autostart configuration.
+     * This method checks for the ACTION_BOOT_COMPLETED intent and, if autostart is enabled,
+     * starts the HolochainService with the ACTION_BOOT_COMPLETED action.
      *
      * @param context The Context in which the receiver is running
      * @param intent The Intent being received
@@ -31,6 +30,17 @@ class BootCompletedReceiver : BroadcastReceiver() {
         }
 
         Log.d(logTag, "onReceive")
+
+        // A service started with startForegroundService must enter the foreground, so only
+        // start it when it will: a user who switched it off has autostart disabled
+        try {
+            if (AutostartConfigManagerFfi(context.filesDir.toString()).getEnabledConfig() == null) {
+                Log.d(logTag, "Autostart is disabled, not starting")
+                return
+            }
+        } catch (e: Exception) {
+            Log.w(logTag, "Failed to read the autostart config, starting anyway", e)
+        }
 
         val intent =
             Intent(context, HolochainService::class.java).apply {

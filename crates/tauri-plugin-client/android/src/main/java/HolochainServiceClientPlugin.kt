@@ -59,6 +59,9 @@ class HolochainServiceClientPlugin(
         serviceScope.launch(Dispatchers.IO) {
             try {
                 val res = serviceClient.connectSetupApp(args.toInstallAppPayloadFfi(), args.enableAfterInstall)
+                // Connected again: remove a notice left by an earlier failed attempt
+                disconnectedNotice.hide()
+                unauthorizedNotice.hide()
                 invoke.resolve(JSObject(res.toJSONObjectString()))
             } catch (e: Exception) {
                 handleCommandException(e, invoke)
