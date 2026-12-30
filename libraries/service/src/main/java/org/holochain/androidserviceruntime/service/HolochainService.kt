@@ -43,14 +43,8 @@ class HolochainService : Service() {
     private val logTag = "HolochainService"
     private var autostartConfigManager: AutostartConfigManagerFfi? = null
 
-    @Volatile private var runtime: RuntimeFfi? = null
-
-    // Set while the conductor is starting, so concurrent start requests cannot start a second one
-    private val conductorStarting = AtomicBoolean(false)
-
-    // Held while the conductor starts or stops, so a stop waits for a start in progress
-    // and a start waits for a stop in progress
-    private val conductorLock = Mutex()
+    // Set once this service instance has entered the foreground
+    @Volatile private var enteredForeground = false
 
     // Set while a start request sent for a bound app is pending, so it is only sent once
     private val autostartRequested = AtomicBoolean(false)
@@ -72,6 +66,18 @@ class HolochainService : Service() {
 
         // Sent by the service to itself, to start from the autostart config when an app binds
         private const val ACTION_AUTOSTART = "org.holochain.androidserviceruntime.service.ACTION_AUTOSTART"
+
+        // The conductor belongs to the process, not to one service instance: Android can destroy
+        // the service and create a new instance in the same process, which must not start a
+        // second conductor on the same data
+        @Volatile private var runtime: RuntimeFfi? = null
+
+        // Set while the conductor is starting, so concurrent start requests cannot start a second one
+        private val conductorStarting = AtomicBoolean(false)
+
+        // Held while the conductor starts or stops, so a stop waits for a start in progress
+        // and a start waits for a stop in progress
+        private val conductorLock = Mutex()
     }
 
     /**
@@ -168,6 +174,14 @@ class HolochainService : Service() {
 
     override fun onDestroy() {
         super.onDestroy()
+        enteredForeground = false
+
+        // Destroyed while the conductor runs or starts, for example when stopped from outside:
+        // the conductor keeps running in the process, so start the service again to bring it
+        // back into the foreground
+        if (runtime != null || conductorStarting.get()) {
+            startIfAutostartEnabled()
+        }
     }
 
     /**
@@ -304,6 +318,7 @@ class HolochainService : Service() {
             } else {
                 this.startForeground(NOTIFICATION_ID_FOREGROUND_SERVICE_RUNNING, notification, FOREGROUND_SERVICE_TYPE_DATA_SYNC)
             }
+            enteredForeground = true
             true
         } catch (e: Exception) {
             Log.w(logTag, "Android refused to move the service into the foreground", e)
@@ -313,12 +328,14 @@ class HolochainService : Service() {
 
     /**
      * Starts the service as a foreground service when an app binds or checks readiness while no
-     * conductor is running, so it keeps running after the app unbinds.
+     * conductor is running, so it keeps running after the app unbinds. Also when the conductor
+     * runs or starts without a service instance in the foreground, for example after the service
+     * was stopped from outside.
      *
      * Only when autostart is enabled: a user who switched the service off stays off.
      */
     private fun startIfAutostartEnabled() {
-        if (runtime != null || conductorStarting.get()) return
+        if ((runtime != null || conductorStarting.get()) && enteredForeground) return
         if (getAutostartConfigManager().getEnabledConfig() == null) return
         if (!autostartRequested.compareAndSet(false, true)) return
 
