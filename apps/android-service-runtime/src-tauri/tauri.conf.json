@@ -1,6 +1,6 @@
 {
   "productName": "Holochain Service Runtime",
-  "version": "0.3.4",
+  "version": "0.3.5",
   "identifier": "org.holochain.androidserviceruntime.app",
   "build": {
     "beforeDevCommand": "pnpm dev",
