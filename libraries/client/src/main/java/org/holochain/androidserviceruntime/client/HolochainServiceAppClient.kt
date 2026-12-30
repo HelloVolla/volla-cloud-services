@@ -18,6 +18,9 @@ class HolochainServiceAppClient(
     private var mService: IHolochainServiceApp? = null
     private val logTag = "HolochainServiceAppClient"
 
+    // The app id this client is bound for, while bound
+    private var boundAppId: String? = null
+
     // IPC Connection to HolochainService using AIDL
     private val mConnection =
         object : ServiceConnection {
@@ -35,6 +38,12 @@ class HolochainServiceAppClient(
                 Log.d(logTag, "IHolochainServiceApp disconnected")
                 onDisconnected?.invoke()
             }
+
+            // The binding never reconnects, for example after the service app was updated
+            override fun onBindingDied(name: ComponentName) {
+                Log.d(logTag, "IHolochainServiceApp binding died")
+                rebind()
+            }
         }
 
     /**
@@ -43,10 +52,16 @@ class HolochainServiceAppClient(
      * Creates the service if it is not running. The service then starts the conductor itself if
      * its autostart is enabled.
      *
+     * Binds only once: Android keeps the binding and reconnects it by itself when the service
+     * restarts, and every further bind would add another binding.
+     *
      * @param installedAppId The ID of the app to connect to
      */
+    @Synchronized
     fun connect(installedAppId: String) {
         Log.d(logTag, "connect")
+        if (this.boundAppId == installedAppId) return
+        this.unbind()
 
         // Giving the intent a unique action ensures the HolochainService `onBind()` callback is
         // triggered.
@@ -56,7 +71,30 @@ class HolochainServiceAppClient(
         intent.putExtra("api", "app")
         intent.putExtra("installedAppId", installedAppId)
         intent.setComponent(this.serviceComponentName)
-        this.context.bindService(intent, this.mConnection, Context.BIND_AUTO_CREATE or Context.BIND_ABOVE_CLIENT)
+        if (this.context.bindService(intent, this.mConnection, Context.BIND_AUTO_CREATE or Context.BIND_ABOVE_CLIENT)) {
+            this.boundAppId = installedAppId
+        }
+    }
+
+    // Releases the binding, if any
+    @Synchronized
+    private fun unbind() {
+        if (this.boundAppId == null) return
+        this.boundAppId = null
+        this.mService = null
+        try {
+            this.context.unbindService(this.mConnection)
+        } catch (e: IllegalArgumentException) {
+            Log.w(logTag, "Failed to unbind", e)
+        }
+    }
+
+    // Replaces a binding that will never reconnect with a new one
+    @Synchronized
+    private fun rebind() {
+        val installedAppId = this.boundAppId ?: return
+        this.unbind()
+        this.connect(installedAppId)
     }
 
     /**
