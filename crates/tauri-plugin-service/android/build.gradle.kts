@@ -59,8 +59,8 @@ java {
 dependencies {
     // Subprojects
     implementation(project(":tauri-android"))
-    implementation("org.holochain.androidserviceruntime:service:0.0.25")
-    implementation("org.holochain.androidserviceruntime:client:0.0.24")
+    implementation("org.holochain.androidserviceruntime:service:0.0.26")
+    implementation("org.holochain.androidserviceruntime:client:0.0.25")
     // Kotlin
     implementation("androidx.core:core-ktx:1.7.0")
     implementation("androidx.appcompat:appcompat:1.6.0")

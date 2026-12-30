@@ -8,6 +8,7 @@ import android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
 import android.os.Binder
 import android.os.Build
 import android.os.IBinder
+import android.os.Process
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
@@ -16,7 +17,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.holochain.androidserviceruntime.client.AdminBinderUnauthorizedException
 import org.holochain.androidserviceruntime.client.AdminBinderUnauthorizedExceptionParcel
 import org.holochain.androidserviceruntime.client.AppAuthFfiParcel
@@ -34,12 +36,18 @@ import org.holochain.androidserviceruntime.client.RuntimeNetworkConfigFfiParcel
 import org.holochain.androidserviceruntime.client.ZomeCallParamsFfiParcel
 import org.holochain.androidserviceruntime.client.ZomeCallParamsSignedFfiParcel
 import java.security.InvalidParameterException
+import java.util.concurrent.atomic.AtomicBoolean
 
 class HolochainService : Service() {
     // / The uniffi-generated holochain runtime bindings
     private val logTag = "HolochainService"
     private var autostartConfigManager: AutostartConfigManagerFfi? = null
-    private var runtime: RuntimeFfi? = null
+
+    // Set once this service instance has entered the foreground
+    @Volatile private var enteredForeground = false
+
+    // Set while a start request sent for a bound app is pending, so it is only sent once
+    private val autostartRequested = AtomicBoolean(false)
     private val supervisorJob = SupervisorJob()
     private val serviceScope = CoroutineScope(supervisorJob)
     private val adminBinder by lazy { AdminBinder() }
@@ -55,6 +63,21 @@ class HolochainService : Service() {
 
         // Notification Channel Id for app authorization notifications
         const val NOTIFICATION_CHANNEL_ID_APP_AUTHORIZATION = "org.holochain.androidserviceruntime.service.APP_AUTHORIZATION"
+
+        // Sent by the service to itself, to start from the autostart config when an app binds
+        private const val ACTION_AUTOSTART = "org.holochain.androidserviceruntime.service.ACTION_AUTOSTART"
+
+        // The conductor belongs to the process, not to one service instance: Android can destroy
+        // the service and create a new instance in the same process, which must not start a
+        // second conductor on the same data
+        @Volatile private var runtime: RuntimeFfi? = null
+
+        // Set while the conductor is starting, so concurrent start requests cannot start a second one
+        private val conductorStarting = AtomicBoolean(false)
+
+        // Held while the conductor starts or stops, so a stop waits for a start in progress
+        // and a start waits for a stop in progress
+        private val conductorLock = Mutex()
     }
 
     /**
@@ -63,13 +86,15 @@ class HolochainService : Service() {
      * Handles several actions:
      * - ACTION_START: Enables autostart and starts the Holochain service
      * - ACTION_BOOT_COMPLETED: Starts the service if autostart is enabled
+     * - ACTION_AUTOSTART: Starts the service if autostart is enabled, when an app binds
+     * - no intent: Android restarted the service after killing it; starts it if autostart is enabled
      * - ACTION_APPROVE_APP_AUTHORIZATION: Authorizes an app to access Holochain
      * - ACTION_DENY_APP_AUTHORIZATION: Dismisses an authorization request
      *
      * @param intent The Intent supplied to startService(Intent)
      * @param flags Additional data about this start request
      * @param startId A unique integer representing this specific request to start
-     * @return How to continue running the service (NOT_STICKY in this case)
+     * @return How to continue running the service (STICKY, so Android restarts it after killing it)
      */
     override fun onStartCommand(
         intent: Intent?,
@@ -95,16 +120,28 @@ class HolochainService : Service() {
                     startForeground(config.inner)
                 }
             }
-            HolochainServiceIntentActions.ACTION_BOOT_COMPLETED -> {
-                Log.d(
-                    logTag,
-                    "onStartCommand ACTION_BOOT_COMPLETED",
-                )
+            HolochainServiceIntentActions.ACTION_BOOT_COMPLETED, ACTION_AUTOSTART -> {
+                Log.d(logTag, "onStartCommand ${intent.action}")
+                autostartRequested.set(false)
 
-                // If autostart is enabled, start service
+                // Sent with startForegroundService, so the service must enter the foreground even if
+                // autostart was disabled in the meantime, or Android kills the app
                 val config = getAutostartConfigManager().getEnabledConfig()
                 if (config != null) {
                     startForeground(config)
+                } else if (enterForeground()) {
+                    super.stopForeground(true)
+                    stopSelf()
+                }
+            }
+            null -> {
+                Log.d(logTag, "onStartCommand without intent: restarted by Android")
+
+                val config = getAutostartConfigManager().getEnabledConfig()
+                if (config != null) {
+                    startForeground(config)
+                } else {
+                    stopSelf()
                 }
             }
             HolochainServiceIntentActions.ACTION_APPROVE_APP_AUTHORIZATION -> {
@@ -132,11 +169,19 @@ class HolochainService : Service() {
             }
         }
 
-        return START_NOT_STICKY
+        return START_STICKY
     }
 
     override fun onDestroy() {
         super.onDestroy()
+        enteredForeground = false
+
+        // Destroyed while the conductor runs or starts, for example when stopped from outside:
+        // the conductor keeps running in the process, so start the service again to bring it
+        // back into the foreground
+        if (runtime != null || conductorStarting.get()) {
+            startIfAutostartEnabled()
+        }
     }
 
     /**
@@ -152,6 +197,7 @@ class HolochainService : Service() {
     override fun onBind(intent: Intent): IBinder? {
         var api = intent.getStringExtra("api")
         Log.d(logTag, "onBind: api=$api action=${intent.action}")
+        startIfAutostartEnabled()
 
         when (api) {
             "admin" -> {
@@ -174,17 +220,35 @@ class HolochainService : Service() {
 
     /**
      * Stops the foreground service and shuts down the Holochain conductor.
+     *
+     * Returns at once: stopping the conductor takes a while, and the caller may be the UI thread.
      */
     fun stopForeground() {
         Log.d(logTag, "stopForeground")
 
-        // Shutdown conductor
-        runBlocking { runtime!!.stop() }
-        runtime = null
+        serviceScope.launch(Dispatchers.IO) {
+            // Shutdown conductor
+            conductorLock.withLock {
+                val stopping = runtime
+                runtime = null
+                try {
+                    stopping?.stop()
+                } catch (e: Exception) {
+                    Log.e(logTag, "Failed to stop Holochain", e)
+                }
+            }
 
-        // Stop service
-        super.stopForeground(true)
-        stopSelf()
+            // Started again while stopping: keep running
+            val config = getAutostartConfigManager().getEnabledConfig()
+            if (config != null) {
+                startForeground(config)
+                return@launch
+            }
+
+            // Stop service
+            super.stopForeground(true)
+            stopSelf()
+        }
     }
 
     /**
@@ -192,9 +256,53 @@ class HolochainService : Service() {
      *
      * Creates a persistent notification indicating that the Holochain service is running,
      * and starts the Holochain conductor with a default configuration.
+     * Does not start a second conductor if one is running or starting.
      */
     private fun startForeground(config: RuntimeNetworkConfigFfi) {
-        // Create the notification to display while the service is running
+        if (!enterForeground()) {
+            stopSelf()
+            return
+        }
+
+        if (runtime != null || !conductorStarting.compareAndSet(false, true)) {
+            Log.d(logTag, "Conductor already running or starting")
+            return
+        }
+
+        // Passphrase is currently *hard-coded*
+        // See https://github.com/holochain/android-service-runtime/issues/11
+        val passphrase = byteArrayOf(0x48, 101, 108, 108, 111)
+
+        // Start holochain conductor
+        serviceScope.launch(Dispatchers.IO) {
+            try {
+                conductorLock.withLock {
+                    runtime =
+                        RuntimeFfi.start(
+                            passphrase,
+                            RuntimeConfigFfi(getFilesDir().toString(), config),
+                        )
+                }
+                Log.d(logTag, "Holochain started successfully")
+            } catch (e: Exception) {
+                Log.e(logTag, "Failed to start Holochain", e)
+                super.stopForeground(true)
+                stopSelf()
+            } finally {
+                conductorStarting.set(false)
+            }
+        }
+    }
+
+    /**
+     * Shows the "service is running" notification and moves the service into the foreground.
+     *
+     * Android 12+ refuses this when the app is in the background and not exempt,
+     * for example from battery optimization.
+     *
+     * @return false if Android refused
+     */
+    private fun enterForeground(): Boolean {
         val notification =
             NotificationCompat
                 .Builder(this, NOTIFICATION_CHANNEL_ID_FOREGROUND_SERVICE)
@@ -204,24 +312,41 @@ class HolochainService : Service() {
                 .setOngoing(true)
                 .build()
 
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
-            this.startForeground(NOTIFICATION_ID_FOREGROUND_SERVICE_RUNNING, notification)
-        } else {
-            this.startForeground(NOTIFICATION_ID_FOREGROUND_SERVICE_RUNNING, notification, FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+        return try {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+                this.startForeground(NOTIFICATION_ID_FOREGROUND_SERVICE_RUNNING, notification)
+            } else {
+                this.startForeground(NOTIFICATION_ID_FOREGROUND_SERVICE_RUNNING, notification, FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+            }
+            enteredForeground = true
+            true
+        } catch (e: Exception) {
+            Log.w(logTag, "Android refused to move the service into the foreground", e)
+            false
         }
+    }
 
-        // Passphrase is currently *hard-coded*
-        // See https://github.com/holochain/android-service-runtime/issues/11
-        val passphrase = byteArrayOf(0x48, 101, 108, 108, 111)
+    /**
+     * Starts the service as a foreground service when an app binds or checks readiness while no
+     * conductor is running, so it keeps running after the app unbinds. Also when the conductor
+     * runs or starts without a service instance in the foreground, for example after the service
+     * was stopped from outside.
+     *
+     * Only when autostart is enabled: a user who switched the service off stays off.
+     */
+    private fun startIfAutostartEnabled() {
+        if ((runtime != null || conductorStarting.get()) && enteredForeground) return
+        if (getAutostartConfigManager().getEnabledConfig() == null) return
+        if (!autostartRequested.compareAndSet(false, true)) return
 
-        // Start holochain conductor
-        serviceScope.launch(Dispatchers.IO) {
-            runtime =
-                RuntimeFfi.start(
-                    passphrase,
-                    RuntimeConfigFfi(getFilesDir().toString(), config),
-                )
-            Log.d(logTag, "Holochain started successfully")
+        val intent = Intent(this, HolochainService::class.java).setAction(ACTION_AUTOSTART)
+        try {
+            ContextCompat.startForegroundService(this, intent)
+        } catch (e: Exception) {
+            // Android 12+ refuses this when the app is in the background and not exempt,
+            // for example from battery optimization
+            Log.w(logTag, "Android refused to start the service for a bound app", e)
+            autostartRequested.set(false)
         }
     }
 
@@ -341,6 +466,8 @@ class HolochainService : Service() {
                         ),
                 ).setSmallIcon(R.drawable.holochain_logo)
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
+                // Apps retry while waiting for approval, which shows the same notification again
+                .setOnlyAlertOnce(true)
                 .setAutoCancel(true)
                 .addAction(R.drawable.ic_baseline_check, "Approve", approvePendingIntent)
                 .addAction(R.drawable.ic_outline_cancel, "Deny", denyPendingIntent)
@@ -358,8 +485,6 @@ class HolochainService : Service() {
 
     private inner class AdminBinder : IHolochainServiceAdmin.Stub() {
         private val logTag = "IHolochainServiceAdmin"
-        private var authorized = false
-        private var clientPackageName: String? = null
 
         // Stop the conductor
         //
@@ -589,34 +714,9 @@ class HolochainService : Service() {
             }
         }
 
-        // We cannot call Binder.getCallingUid() within the onBind callback,
-        // so instead we check the authorization within each IPC call
-        private fun loadClientPackageName() {
-            if (this.clientPackageName != null) {
-                return
-            }
-
-            val clientUid = Binder.getCallingUid()
-            this.clientPackageName =
-                packageManager.getNameForUid(clientUid)
-                    ?: throw AppBinderUnauthorizedException(
-                        "Unable to get name of package binding to AdminBinder uid=$clientUid",
-                    )
-        }
-
-        private fun loadAuthorized() {
-            if (this.authorized) {
-                return
-            }
-
-            this.authorized = clientPackageName == HolochainService@ packageName
-        }
-
-        private fun isAuthorized(): Boolean {
-            this.loadClientPackageName()
-            this.loadAuthorized()
-            return this.authorized
-        }
+        // One AdminBinder serves every app that binds, so the caller is checked on every call
+        // instead of remembering the first one: only this app itself may use the admin API
+        private fun isAuthorized(): Boolean = Binder.getCallingUid() == Process.myUid()
 
         private fun callbackUnauthorized(callback: IHolochainServiceCallback) {
             Log.d(logTag, "AdminBinder expectAuthorized")
@@ -637,13 +737,15 @@ class HolochainService : Service() {
         private val installedAppId: String,
     ) : IHolochainServiceApp.Stub() {
         private val logTag = "IHolochainServiceApp installedAppId=$installedAppId"
-        private var authorized = false
-        private var clientPackageName: String? = null
 
         // Is the conductor started and ready to receive calls
         // No authorization needed
         override fun isReady(): Boolean {
             Log.d(logTag, "isReady")
+            if (runtime == null) {
+                // The app is waiting for the conductor, which may have been stopped since it bound
+                startIfAutostartEnabled()
+            }
             return runtime != null
         }
 
@@ -748,41 +850,35 @@ class HolochainService : Service() {
             }
         }
 
-        // We cannot call Binder.getCallingUid() within the onBind callback,
-        // so instead we check the authorization within each IPC call
-        private fun loadClientPackageName() {
-            if (this.clientPackageName != null) {
-                return
-            }
-
+        // One AppBinder serves every app that binds with this app id, so the calling package is
+        // looked up on every call instead of remembering the first one.
+        // We cannot call Binder.getCallingUid() within the onBind callback.
+        private fun callingPackageName(): String {
             val clientUid = Binder.getCallingUid()
-            this.clientPackageName =
-                packageManager.getNameForUid(clientUid)
-                    ?: throw AppBinderUnauthorizedException(
-                        "Unable to get name of package binding to AdminBinder uid=$clientUid",
-                    )
+            return packageManager.getNameForUid(clientUid)
+                ?: throw AppBinderUnauthorizedException(
+                    "Unable to get name of package binding to AppBinder uid=$clientUid",
+                )
         }
 
-        private fun loadAuthorized() {
-            if (this.authorized) {
-                return
-            }
-            this.authorized = runtime!!.isAppClientAuthorized(this.clientPackageName!!, this.installedAppId)
-        }
-
-        private fun isAuthorized(): Boolean {
-            this.loadClientPackageName()
-            this.loadAuthorized()
-            return this.authorized
-        }
+        private fun isAuthorized(): Boolean = runtime?.isAppClientAuthorized(callingPackageName(), installedAppId) ?: false
 
         private fun requestUserAuthorization(callback: IHolochainServiceCallback) {
-            if (this.isAuthorized()) {
+            // Without a running conductor the approval cannot be checked: report that instead of
+            // asking the user to approve an app that may already be approved
+            val conductor = runtime
+            if (conductor == null) {
+                callback.onFailure("Holochain is not running")
+                return
+            }
+
+            val clientPackageName = callingPackageName()
+            if (conductor.isAppClientAuthorized(clientPackageName, installedAppId)) {
                 return
             }
 
             // Show notification asking user to authorize this app client
-            HolochainService@ showAppAuthorizationNotification(this.clientPackageName!!, this.installedAppId)
+            HolochainService@ showAppAuthorizationNotification(clientPackageName, this.installedAppId)
 
             callback.appBinderUnauthorizedException(
                 AppBinderUnauthorizedExceptionParcel(

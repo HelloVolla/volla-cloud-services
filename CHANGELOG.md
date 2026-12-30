@@ -1,3 +1,13 @@
+# 0.3.5
+- the service restarts by itself after Android stops it or after an app update, and starts when an app connects while it is not running; only when autostart is on, so a service the user switched off stays off
+- apps using the client library wait for the service to start, and report "not connected" instead of failing when its conductor is not running; the "disconnected" notice shows at most once and disappears after reconnecting
+- apps using the client library bind to the service once instead of once more on every connection attempt, and bind again when the binding stops working, for example after the service app was updated
+- a failed conductor start no longer crashes the service, and the service is no longer started at boot when it was switched off
+- security fix: the service checks which app is calling on every call; before, it trusted the first app that called, so another app could use an approved app's access, or full admin access once the service app had connected
+- stopping the service from its app no longer freezes the app
+- when the service is stopped from outside (for example from the developer options), its conductor keeps running and is never started a second time; the service brings itself back into the foreground
+- the approval notification no longer alerts again every time a waiting app retries; the client notices say the app connects again by itself
+
 # 0.3.4
 - update the coordinator zomes of an installed app in place when its client app ships a changed happ, only if the integrity zomes (and so every DNA hash) are unchanged; otherwise the installed app is left untouched
 - fix: an error in a service call no longer crashes the whole service, it is reported to the calling app instead

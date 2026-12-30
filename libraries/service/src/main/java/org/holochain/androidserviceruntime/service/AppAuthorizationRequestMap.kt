@@ -78,6 +78,7 @@ public class AppAuthorizationRequestMap(
      * @param request The authorization request to add
      * @return PutResponse containing the UUID and notification ID
      */
+    @Synchronized
     fun put(request: AppAuthorizationRequest): PutResponse {
         var putResponse = this.mapContainsRequest(request)
 
@@ -98,5 +99,6 @@ public class AppAuthorizationRequestMap(
      * @param uuid The unique identifier of the request to retrieve and remove
      * @return The AppAuthorizationRequestNotification if found, null otherwise
      */
+    @Synchronized
     fun pop(uuid: String): AppAuthorizationRequestNotification? = this.map.remove(uuid)
 }
